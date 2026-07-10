@@ -3,13 +3,23 @@ import { createPortal } from 'react-dom'
 import { glossary } from '../content/glossary'
 
 const TOKEN_REGEX = /\{\{(term|ref):([^}|]+)(?:\|([^}]+))?\}\}/g
+const GLOSSARY_TERM_KEYS = Object.keys(glossary).sort((a, b) => b.length - a.length)
+const GLOSSARY_TERM_MAP = new Map(GLOSSARY_TERM_KEYS.map((term) => [term.toLocaleLowerCase('hu-HU'), term]))
+const ESCAPED_TERMS = GLOSSARY_TERM_KEYS.map((term) => term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+const AUTO_TERM_REGEX = new RegExp(`(^|[^\\p{L}\\p{N}])(${ESCAPED_TERMS.join('|')})(?=$|[^\\p{L}\\p{N}])`, 'giu')
 
 function GlossaryTooltip({
   anchorRect,
   definition,
+  lessonId,
+  lessonLabel,
+  onSelectLesson,
 }: {
   anchorRect: DOMRect
   definition: string
+  lessonId?: string
+  lessonLabel?: string
+  onSelectLesson: (id: string) => void
 }) {
   const top = Math.max(12, anchorRect.top - 12)
   const left = Math.min(anchorRect.left, window.innerWidth - 320)
@@ -23,14 +33,20 @@ function GlossaryTooltip({
         transform: 'translateY(-100%)',
       }}
     >
-      {definition}
+      <div>{definition}</div>
+      {lessonId ? (
+        <button type="button" className="inline-ref" onMouseDown={(event) => event.preventDefault()} onClick={() => onSelectLesson(lessonId)}>
+          {lessonLabel ?? 'Részletes lecke'}
+        </button>
+      ) : null}
     </div>,
     document.body,
   )
 }
 
-function GlossaryTerm({ term, label }: { term: string; label?: string }) {
-  const definition = glossary[term] ?? 'Ehhez a fogalomhoz megadasz egy magyarázatot a fogalomtárban.'
+function GlossaryTerm({ term, label, onSelectLesson }: { term: string; label?: string; onSelectLesson: (id: string) => void }) {
+  const entry = glossary[term]
+  const definition = entry?.definition ?? 'Ehhez a fogalomhoz adj meg egy magyarázatot a fogalomtárban.'
   const triggerRef = useRef<HTMLButtonElement | null>(null)
   const [anchorRect, setAnchorRect] = useState<DOMRect | null>(null)
 
@@ -65,7 +81,15 @@ function GlossaryTerm({ term, label }: { term: string; label?: string }) {
       >
         <span className="glossary-term__label">{label ?? term}</span>
       </button>
-      {anchorRect ? <GlossaryTooltip anchorRect={anchorRect} definition={definition} /> : null}
+      {anchorRect ? (
+        <GlossaryTooltip
+          anchorRect={anchorRect}
+          definition={definition}
+          lessonId={entry?.lessonId}
+          lessonLabel={entry?.lessonLabel}
+          onSelectLesson={onSelectLesson}
+        />
+      ) : null}
     </>
   )
 }
@@ -88,6 +112,46 @@ function LessonRef({
       {label ?? lessonId}
     </button>
   )
+}
+
+function renderAutoGlossaryText(text: string, onSelectLesson: (id: string) => void, keyPrefix: string) {
+  const parts: ReactNode[] = []
+  let lastIndex = 0
+
+  for (const match of text.matchAll(AUTO_TERM_REGEX)) {
+    const index = match.index ?? 0
+    const fullMatch = match[0]
+    const prefix = match[1] ?? ''
+    const rawTerm = match[2] ?? ''
+    const canonicalTerm = GLOSSARY_TERM_MAP.get(rawTerm.toLocaleLowerCase('hu-HU'))
+
+    if (!canonicalTerm) continue
+
+    if (index > lastIndex) {
+      parts.push(<span key={`${keyPrefix}-text-${index}`}>{text.slice(lastIndex, index)}</span>)
+    }
+
+    if (prefix) {
+      parts.push(<span key={`${keyPrefix}-prefix-${index}`}>{prefix}</span>)
+    }
+
+    parts.push(
+      <GlossaryTerm
+        key={`${keyPrefix}-term-${index}`}
+        term={canonicalTerm}
+        label={rawTerm}
+        onSelectLesson={onSelectLesson}
+      />,
+    )
+
+    lastIndex = index + fullMatch.length
+  }
+
+  if (lastIndex < text.length) {
+    parts.push(<span key={`${keyPrefix}-tail`}>{text.slice(lastIndex)}</span>)
+  }
+
+  return parts.length ? parts : [<span key={`${keyPrefix}-plain`}>{text}</span>]
 }
 
 export function renderRichText(text: string, onSelectLesson: (id: string) => void) {
@@ -115,11 +179,11 @@ export function renderRichText(text: string, onSelectLesson: (id: string) => voi
 
   return parts.map((part, index): ReactNode => {
     if (typeof part === 'string') {
-      return <span key={`${part}-${index}`}>{part}</span>
+      return <span key={`${part}-${index}`}>{renderAutoGlossaryText(part, onSelectLesson, `auto-${index}`)}</span>
     }
 
     if (part.kind === 'term') {
-      return <GlossaryTerm key={`${part.target}-${index}`} term={part.target} label={part.label} />
+      return <GlossaryTerm key={`${part.target}-${index}`} term={part.target} label={part.label} onSelectLesson={onSelectLesson} />
     }
 
     return (

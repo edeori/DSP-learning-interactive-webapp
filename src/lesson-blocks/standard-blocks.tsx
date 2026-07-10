@@ -55,6 +55,10 @@ function simpleOnePoleHighpass(input: number[], amount: number) {
   })
 }
 
+function averageSignalLevel(input: number[]) {
+  return input.reduce((sum, sample) => sum + sample, 0) / Math.max(1, input.length)
+}
+
 function convolve(signal: number[], ir: number[]) {
   return signal.map((_, index) => {
     let sum = 0
@@ -393,6 +397,341 @@ export function LessonDistortionFamiliesBlock() {
   )
 }
 
+function nonlinearDemoInput() {
+  const duration = FFT_SIZE / LESSON_SAMPLE_RATE
+  return generateBaseSamples(LESSON_SAMPLE_RATE, duration, (time, index) => {
+    const fundamental = 0.56 * Math.sin(2 * Math.PI * 220 * time)
+    const low = 0.18 * Math.sin(2 * Math.PI * 110 * time)
+    const upper = 0.12 * Math.sin(2 * Math.PI * 1760 * time)
+    const transient = index < 48 ? 0.18 * Math.sin(2 * Math.PI * 3200 * time) * (1 - index / 48) : 0
+    return fundamental + low + upper + transient
+  })
+}
+
+export function LessonTubeSaturationAdvancedBlock() {
+  const [drive, setDrive] = useState(2.8)
+  const [bias, setBias] = useState(0.12)
+  const [symmetry, setSymmetry] = useState(0.3)
+  const [feedback, setFeedback] = useState(0.18)
+  const input = useMemo(() => nonlinearDemoInput(), [])
+  const [output, transfer, extremeOutput] = useMemo(() => {
+    let previous = 0
+    const out = input.map((sample) => {
+      const biased = sample + bias + previous * feedback
+      const positive = Math.tanh((biased + symmetry * 0.18) * drive)
+      const negative = Math.tanh((biased - symmetry * 0.18) * drive * (1 - symmetry * 0.22))
+      const shaped = biased >= 0 ? positive : negative
+      previous = shaped
+      return shaped - bias * 0.42
+    })
+    const curve = transferCurvePoints((x) => {
+      const biased = x + bias + x * feedback * 0.35
+      const positive = Math.tanh((biased + symmetry * 0.18) * drive)
+      const negative = Math.tanh((biased - symmetry * 0.18) * drive * (1 - symmetry * 0.22))
+      return (biased >= 0 ? positive : negative) - bias * 0.42
+    })
+    let extremePrevious = 0
+    const extremeDrive = drive * 2.1
+    const extremeBias = bias + symmetry * 0.12
+    const extreme = input.map((sample) => {
+      const biased = sample + extremeBias + extremePrevious * Math.max(0, feedback - 0.08)
+      const gated = Math.abs(biased) < 0.028 ? 0 : biased
+      const positive = Math.tanh((gated + symmetry * 0.3) * extremeDrive)
+      const negative = Math.tanh((gated - symmetry * 0.24) * extremeDrive * (1 - symmetry * 0.32))
+      const shaped = gated >= 0 ? positive : negative
+      extremePrevious = shaped
+      return shaped - extremeBias * 0.5
+    })
+    return [out, curve, extreme] as const
+  }, [bias, drive, feedback, input, symmetry])
+
+  return (
+    <div className="lesson-stack">
+      <div className="controls-grid">
+        <SliderControl label="Drive" min={1} max={6} step={0.1} value={drive} onChange={setDrive} />
+        <SliderControl label="Bias" min={0} max={0.35} step={0.01} value={bias} onChange={setBias} />
+        <SliderControl label="Symmetry" min={0} max={0.8} step={0.01} value={symmetry} onChange={setSymmetry} />
+        <SliderControl label="Feedback" min={0} max={0.4} step={0.01} value={feedback} onChange={setFeedback} />
+        <button type="button" className="reset-button" onClick={() => { setDrive(2.8); setBias(0.12); setSymmetry(0.3); setFeedback(0.18) }}>Reset</button>
+      </div>
+      <div className="split-grid">
+        <WaveformPlot title="Tube transfer görbe" points={transfer} />
+        <WaveformPlot title="Bemenet vs tube kimenet" points={toSignalPoints(input)} overlay={toSignalPoints(output)} />
+      </div>
+      <div className="split-grid">
+        <SpectrumPlot title="Tube spektrum" bars={samplesToSpectrumBars(output, LESSON_SAMPLE_RATE, 96, '#ff9f68', 0.003)} mode="line" />
+        <SpectrumPlot title="Szélsőséges drive: fuzzosodó spektrum" bars={samplesToSpectrumBars(extremeOutput, LESSON_SAMPLE_RATE, 96, '#ff7a90', 0.003)} mode="line" />
+      </div>
+      <div className="stats-grid">
+        <div className="stat-card">A `bias` eltolja a munkapontot, ezért a pozitív és negatív félhullám másképp telítődik. Hallásra ettől a hang kevésbé steril, kicsit gazdagabb és “élőbb” lehet.</div>
+        <div className="stat-card">A `symmetry` azt modellezi, hogy a két félhullám meredeksége és plafonja nem teljesen azonos, ettől páros harmonikusok jönnek elő. Ez sokszor melegebbnek, vastagabbnak és kevésbé hidegen digitálisnak hat.</div>
+        <div className="stat-card">A `feedback` egyszerűsített visszacsatolási intuíció: kisimíthatja a torzítást és kompresszívebb érzetet adhat. Emiatt a hang kevésbé recseg szét, inkább összefogottabbnak és simábbnak hallatszik.</div>
+        <div className="stat-card">Ha a drive már túl nagy, a csőmodell elkezdhet fuzzosodni: a görbe túl sok időt tölt közel a plafonhoz, a dinamika összelapul, és rengeteg magasabb rendű harmonikus jelenik meg. Ilyenkor a hang kevésbé “amp-szerű”, inkább recsegő, szőrösebb és szétesőbb lesz.</div>
+      </div>
+    </div>
+  )
+}
+
+export function LessonTapeCharacterAdvancedBlock() {
+  const [drive, setDrive] = useState(3)
+  const [bias, setBias] = useState(0.16)
+  const [preEmphasis, setPreEmphasis] = useState(0.24)
+  const [compression, setCompression] = useState(0.28)
+  const [hfLoss, setHfLoss] = useState(0.34)
+  const [headBump, setHeadBump] = useState(0.22)
+  const input = useMemo(() => nonlinearDemoInput(), [])
+  const output = useMemo(() => {
+    let hfState = 0
+    let env = 0
+    return input.map((sample, index) => {
+      const emphasized = sample + preEmphasis * (sample - (input[index - 1] ?? 0))
+      env = Math.max(Math.abs(emphasized), env * 0.992)
+      const dynamicDrive = drive * (1 - compression * 0.34 * env)
+      const lowShelf = headBump * Math.sin((2 * Math.PI * 85 * index) / LESSON_SAMPLE_RATE)
+      const saturated = Math.tanh((emphasized + bias + lowShelf) * dynamicDrive)
+      hfState += (0.18 + hfLoss * 0.5) * (saturated - hfState)
+      return saturated - hfLoss * (saturated - hfState) - bias * 0.42
+    })
+  }, [bias, compression, drive, headBump, hfLoss, input, preEmphasis])
+  const transfer = useMemo(
+    () =>
+      transferCurvePoints((x) => {
+        const emphasized = x + preEmphasis * x * 0.7
+        const dynamicDrive = drive * (1 - compression * 0.16)
+        return Math.tanh((emphasized + bias + headBump * 0.15) * dynamicDrive) - bias * 0.42
+      }),
+    [bias, compression, drive, headBump, preEmphasis],
+  )
+
+  return (
+    <div className="lesson-stack">
+      <div className="controls-grid">
+        <SliderControl label="Drive" min={1} max={8} step={0.1} value={drive} onChange={setDrive} />
+        <SliderControl label="Bias" min={0} max={0.35} step={0.01} value={bias} onChange={setBias} />
+        <SliderControl label="Pre-emphasis" min={0} max={0.5} step={0.01} value={preEmphasis} onChange={setPreEmphasis} />
+        <SliderControl label="Compression" min={0} max={0.6} step={0.01} value={compression} onChange={setCompression} />
+        <SliderControl label="HF loss" min={0} max={0.8} step={0.01} value={hfLoss} onChange={setHfLoss} />
+        <SliderControl label="Head bump" min={0} max={0.5} step={0.01} value={headBump} onChange={setHeadBump} />
+        <button type="button" className="reset-button" onClick={() => { setDrive(3); setBias(0.16); setPreEmphasis(0.24); setCompression(0.28); setHfLoss(0.34); setHeadBump(0.22) }}>Reset</button>
+      </div>
+      <div className="split-grid">
+        <WaveformPlot title="Tape karaktergörbe" points={transfer} />
+        <WaveformPlot title="Bemenet vs tape kimenet" points={toSignalPoints(input)} overlay={toSignalPoints(output)} />
+      </div>
+      <SpectrumPlot title="Tape spektrum" bars={samplesToSpectrumBars(output, LESSON_SAMPLE_RATE, 96, '#f7b267', 0.003)} mode="line" />
+      <div className="stats-grid">
+        <div className="stat-card">A `pre-emphasis` azt modellezi, hogy a nemlinearitás előtt bizonyos tartományokat jobban meghajtasz, majd később visszaszelídítesz. Ettől a tape egyszerre tud részletesnek és mégis kontrolláltnak hatni.</div>
+        <div className="stat-card">A `compression` nem külön kompresszor, hanem programfüggő telítődés: nagyobb csúcsnál kicsit visszább esik a pillanatnyi drive. Hallásra ez sűrűbb, “összeragasztottabb” tranziensérzetet ad.</div>
+        <div className="stat-card">A `HF loss` és a `head bump` együtt adják a tipikus tape érzet két szélét: felül simít, alul kicsit domborít. Ettől a hang kevésbé szúrós, közben mégis testesebb lesz.</div>
+      </div>
+    </div>
+  )
+}
+
+export function LessonDiodeClippingAdvancedBlock() {
+  const [drive, setDrive] = useState(3.2)
+  const [threshold, setThreshold] = useState(0.32)
+  const [softness, setSoftness] = useState(0.16)
+  const [blend, setBlend] = useState(0.22)
+  const [dcBlock, setDcBlock] = useState(0.18)
+  const input = useMemo(() => nonlinearDemoInput(), [])
+  const [output, transfer] = useMemo(() => {
+    let hpState = 0
+    let last = 0
+    const diode = (x: number) => {
+      const pushed = x * drive
+      const amount = Math.max(0, Math.abs(pushed) - threshold)
+      const clipped = Math.sign(pushed) * (threshold + softness * Math.tanh(amount / Math.max(softness, 0.01)))
+      return Math.abs(pushed) <= threshold ? pushed : clipped
+    }
+    const out = input.map((sample) => {
+      const wet = diode(sample)
+      const mixed = wet * (1 - blend) + sample * blend
+      hpState += dcBlock * (mixed - hpState)
+      last = mixed - hpState + last * (1 - dcBlock * 0.08)
+      return last
+    })
+    return [out, transferCurvePoints((x) => diode(x) * (1 - blend) + x * blend)] as const
+  }, [blend, dcBlock, drive, input, softness, threshold])
+
+  return (
+    <div className="lesson-stack">
+      <div className="controls-grid">
+        <SliderControl label="Drive" min={1} max={7} step={0.1} value={drive} onChange={setDrive} />
+        <SliderControl label="Threshold" min={0.1} max={0.8} step={0.01} value={threshold} onChange={setThreshold} />
+        <SliderControl label="Softness" min={0.02} max={0.4} step={0.01} value={softness} onChange={setSoftness} />
+        <SliderControl label="Dry blend" min={0} max={0.5} step={0.01} value={blend} onChange={setBlend} />
+        <SliderControl label="DC block" min={0.02} max={0.4} step={0.01} value={dcBlock} onChange={setDcBlock} />
+        <button type="button" className="reset-button" onClick={() => { setDrive(3.2); setThreshold(0.32); setSoftness(0.16); setBlend(0.22); setDcBlock(0.18) }}>Reset</button>
+      </div>
+      <div className="split-grid">
+        <WaveformPlot title="Diode clipping görbe" points={transfer} />
+        <WaveformPlot title="Bemenet vs diode kimenet" points={toSignalPoints(input)} overlay={toSignalPoints(output)} />
+      </div>
+      <SpectrumPlot title="Diode spektrum" bars={samplesToSpectrumBars(output, LESSON_SAMPLE_RATE, 96, '#ff7a90', 0.003)} mode="line" />
+      <div className="stats-grid">
+        <div className="stat-card">A `threshold` a diódák vezetési küszöbének leegyszerűsített megfelelője: itt kezd érdemben hajlani a görbe. Minél lejjebb van, annál hamarabb jön a harapós, pedálos torzításérzet.</div>
+        <div className="stat-card">A `softness` azt mutatja meg, mennyire hirtelen fordul át a lineárisból a klippelt szakaszba. Kis értéknél recésebb és agresszívebb, nagyobbnál kerekebb és zeneibb a hang.</div>
+        <div className="stat-card">A `dry blend` és a `DC block` gyakori finomítók: az egyik visszahoz egy kevés tiszta tranzienst, a másik az eltolódott munkapont mellékhatásait takarítja. Ettől a torzítás egyszerre maradhat ütős és kevésbé maszatos.</div>
+      </div>
+    </div>
+  )
+}
+
+export function LessonDCBlockerAdvancedBlock() {
+  const [offset, setOffset] = useState(0.28)
+  const [strength, setStrength] = useState(0.18)
+  const duration = FFT_SIZE / LESSON_SAMPLE_RATE
+  const input = useMemo(
+    () =>
+      generateBaseSamples(LESSON_SAMPLE_RATE, duration, (time, index) => {
+        const base = 0.58 * Math.sin(2 * Math.PI * 110 * time)
+        const upper = 0.16 * Math.sin(2 * Math.PI * 1320 * time)
+        const transient = index < 40 ? 0.16 * Math.sin(2 * Math.PI * 2800 * time) : 0
+        return base + upper + transient + offset
+      }),
+    [duration, offset],
+  )
+  const output = useMemo(() => simpleOnePoleHighpass(input, strength), [input, strength])
+  const inputDc = useMemo(() => averageSignalLevel(input), [input])
+  const outputDc = useMemo(() => averageSignalLevel(output), [output])
+
+  return (
+    <div className="lesson-stack">
+      <div className="controls-grid">
+        <SliderControl label="DC offset" min={0} max={0.45} step={0.01} value={offset} onChange={setOffset} />
+        <SliderControl label="Blocker strength" min={0.02} max={0.35} step={0.01} value={strength} onChange={setStrength} />
+        <button type="button" className="reset-button" onClick={() => { setOffset(0.28); setStrength(0.18) }}>Reset</button>
+      </div>
+      <div className="split-grid">
+        <WaveformPlot title="Eltolt jel (DC offsettal)" points={toSignalPoints(input)} />
+        <WaveformPlot title="DC blocker utáni jel" points={toSignalPoints(output)} />
+      </div>
+      <div className="stats-grid">
+        <div className="stat-card">A DC blocker valójában egy nagyon alacsony frekvencián dolgozó magasvágó. Nem a hangszínt akarja formálni, hanem a jel középvonalát húzza vissza nullakörnyékre.</div>
+        <div className="stat-card">Ha a jel DC-ben eltolódik, a hullámforma egyik irányba “felül”, ami torzítóknál, kompresszor-detektoroknál és mérőknél félrevezető működést okozhat.</div>
+        <div className="stat-card">Bemeneti átlag: {inputDc.toFixed(3)}. DC blocker után: {outputDc.toFixed(3)}. Hallásra ettől a hang kevésbé lesz maszatos, pumpálós vagy furán félrehúzó karakterű.</div>
+      </div>
+    </div>
+  )
+}
+
+export function LessonHysteresisAdvancedBlock() {
+  const [drive, setDrive] = useState(2.6)
+  const [memory, setMemory] = useState(0.58)
+  const [bias, setBias] = useState(0.08)
+  const duration = FFT_SIZE / LESSON_SAMPLE_RATE
+  const input = useMemo(
+    () =>
+      generateBaseSamples(LESSON_SAMPLE_RATE, duration, (time, index) => {
+        const sweep = 0.72 * Math.sin(2 * Math.PI * 110 * time)
+        const upper = 0.16 * Math.sin(2 * Math.PI * 1760 * time)
+        const transient = index < 36 ? 0.15 * Math.sin(2 * Math.PI * 2800 * time) : 0
+        return sweep + upper + transient
+      }),
+    [duration],
+  )
+  const [output, loop] = useMemo(() => {
+    let state = 0
+    const out = input.map((sample) => {
+      const target = Math.tanh((sample + bias) * drive + state * memory)
+      state += 0.18 * (target - state)
+      return state - bias * 0.35
+    })
+
+    const ramp = Array.from({ length: 192 }, (_, index) => -1 + (index / 191) * 2)
+    let risingState = 0
+    const rising = ramp.map((sample) => {
+      const target = Math.tanh((sample + bias) * drive + risingState * memory)
+      risingState += 0.18 * (target - risingState)
+      return { x: (sample + 1) / 2, y: risingState - bias * 0.35 }
+    })
+    let fallingState = risingState
+    const falling = [...ramp].reverse().map((sample) => {
+      const target = Math.tanh((sample + bias) * drive + fallingState * memory)
+      fallingState += 0.18 * (target - fallingState)
+      return { x: (sample + 1) / 2, y: fallingState - bias * 0.35 }
+    })
+    return [out, Array.from([...rising, ...falling])] as const
+  }, [bias, drive, input, memory])
+
+  return (
+    <div className="lesson-stack">
+      <div className="controls-grid">
+        <SliderControl label="Drive" min={1} max={5} step={0.1} value={drive} onChange={setDrive} />
+        <SliderControl label="Memory" min={0} max={0.9} step={0.01} value={memory} onChange={setMemory} />
+        <SliderControl label="Bias" min={-0.2} max={0.2} step={0.01} value={bias} onChange={setBias} />
+        <button type="button" className="reset-button" onClick={() => { setDrive(2.6); setMemory(0.58); setBias(0.08) }}>Reset</button>
+      </div>
+      <div className="split-grid">
+        <WaveformPlot title="Hiszterézis hurok intuíció" points={loop} />
+        <WaveformPlot title="Bemenet vs hiszteretikus kimenet" points={toSignalPoints(input)} overlay={toSignalPoints(output)} />
+      </div>
+      <SpectrumPlot title="Hiszterézis spektrum" bars={samplesToSpectrumBars(output, LESSON_SAMPLE_RATE, 96, '#79f2c0', 0.003)} mode="line" />
+      <div className="stats-grid">
+        <div className="stat-card">A hiszterézis lényege, hogy a rendszer nem csak az aktuális bemenettől függ, hanem attól is, merre és miből érkezett oda. Ugyanaz a bemeneti érték más kimenetet adhat emelkedő és csökkenő irányban.</div>
+        <div className="stat-card">A `memory` növelésével a rendszer jobban “emlékszik” az előző állapotra. Hallásra ettől ragadósabb, lassabban elengedő, mágnesesebb karakter jelenhet meg.</div>
+        <div className="stat-card">Ilyen jelenség főleg tape-, transformer- és egyes induktív modelleknél érdekes, ahol a hang nem csak torzabb lesz, hanem kissé késve, tapadósabban reagál.</div>
+      </div>
+    </div>
+  )
+}
+
+export function LessonConsoleSaturationAdvancedBlock() {
+  const [drive, setDrive] = useState(2.1)
+  const [headroom, setHeadroom] = useState(0.72)
+  const [evenMix, setEvenMix] = useState(0.18)
+  const [transformer, setTransformer] = useState(0.24)
+  const [slew, setSlew] = useState(0.16)
+  const input = useMemo(() => nonlinearDemoInput(), [])
+  const output = useMemo(() => {
+    let previous = 0
+    return input.map((sample) => {
+      const limitedDelta = previous + (sample - previous) * (1 - slew * 0.55)
+      const normalized = limitedDelta / Math.max(headroom, 0.2)
+      const odd = cubicSoftClipShaper(normalized, drive)
+      const even = Math.tanh((normalized + evenMix * 0.18) * drive * 0.85) - evenMix * 0.1
+      const shaped = odd * (1 - evenMix) + even * evenMix
+      const iron = shaped + transformer * 0.08 * normalized
+      previous = iron * headroom
+      return previous
+    })
+  }, [drive, evenMix, headroom, input, slew, transformer])
+  const transfer = useMemo(
+    () =>
+      transferCurvePoints((x) => {
+        const normalized = x / Math.max(headroom, 0.2)
+        const odd = cubicSoftClipShaper(normalized, drive)
+        const even = Math.tanh((normalized + evenMix * 0.18) * drive * 0.85) - evenMix * 0.1
+        return (odd * (1 - evenMix) + even * evenMix + transformer * 0.08 * normalized) * headroom
+      }),
+    [drive, evenMix, headroom, transformer],
+  )
+
+  return (
+    <div className="lesson-stack">
+      <div className="controls-grid">
+        <SliderControl label="Drive" min={1} max={5} step={0.1} value={drive} onChange={setDrive} />
+        <SliderControl label="Headroom" min={0.3} max={1} step={0.01} value={headroom} onChange={setHeadroom} />
+        <SliderControl label="Even mix" min={0} max={0.5} step={0.01} value={evenMix} onChange={setEvenMix} />
+        <SliderControl label="Transformer" min={0} max={0.5} step={0.01} value={transformer} onChange={setTransformer} />
+        <SliderControl label="Slew limit" min={0} max={0.4} step={0.01} value={slew} onChange={setSlew} />
+        <button type="button" className="reset-button" onClick={() => { setDrive(2.1); setHeadroom(0.72); setEvenMix(0.18); setTransformer(0.24); setSlew(0.16) }}>Reset</button>
+      </div>
+      <div className="split-grid">
+        <WaveformPlot title="Console transfer görbe" points={transfer} />
+        <WaveformPlot title="Bemenet vs console kimenet" points={toSignalPoints(input)} overlay={toSignalPoints(output)} />
+      </div>
+      <SpectrumPlot title="Console spektrum" bars={samplesToSpectrumBars(output, LESSON_SAMPLE_RATE, 96, '#73f0a8', 0.003)} mode="line" />
+      <div className="stats-grid">
+        <div className="stat-card">A `headroom` itt nem csak hangerő: azt szabja meg, milyen hamar ütközik bele a jel a desk vagy trafó karakterzónájába. Kisebb headroomnál hamarabb jön a sűrűbb, teltebb buszérzet.</div>
+        <div className="stat-card">Az `even mix` egy leegyszerűsített aszimmetria-komponens, amivel finoman vaskosabb, kevésbé steril karakter jöhet létre. Hallásra ez sokszor melegebb középtartományként érződik.</div>
+        <div className="stat-card">A `transformer` és a `slew limit` azt modellezi, hogy a console jelleg nem puszta waveshaping, hanem kis időfüggő simítás és enyhe vasas dúsítás is lehet benne. Ettől a tranziensek puhábbak, a mix pedig összerendezettebbnek tűnhet.</div>
+      </div>
+    </div>
+  )
+}
+
 export function LessonTapeSaturatorAdvancedBlock() {
   const [drive, setDrive] = useState(3)
   const [bias, setBias] = useState(0.18)
@@ -443,10 +782,10 @@ export function LessonTapeSaturatorAdvancedBlock() {
       </div>
       <SpectrumPlot title="Tape saturator FFT spektrum" bars={samplesToSpectrumBars(output, LESSON_SAMPLE_RATE, 96, '#f7b267', 0.004)} mode="line" />
       <div className="stats-grid">
-        <div className="stat-card">A `bias` azt jelenti, hogy nem a görbe közepébe érkezik a jel, hanem kissé eltolva. Ettől aszimmetrikusabb lehet a torzítás, és könnyebben jelennek meg páros harmonikusok.</div>
-        <div className="stat-card">A `HF loss` a magas frekvenciák lekerekítését szimulálja. Nagyobb drive mellett a tape sokszor nem csak torzít, hanem tompítja is a legfelső sávot.</div>
-        <div className="stat-card">A `head bump` egy alacsony frekvenciás kiemelés jelleg. Sok tape modellben a fej és a szalag kölcsönhatása ad egy enyhe low-end púpot.</div>
-        <div className="stat-card">Ha a drive nő, akkor egyszerre nő a harmonikus tartalom, a kompressziós jelleg és a magasak lekerekítése. Ezért a tape saturator nem pusztán clipper.</div>
+        <div className="stat-card">A `bias` azt jelenti, hogy nem a görbe közepébe érkezik a jel, hanem kissé eltolva. Ettől aszimmetrikusabb lehet a torzítás, és könnyebben jelennek meg páros harmonikusok, amit az ember gyakran melegebbnek és zeneibbnek hall.</div>
+        <div className="stat-card">A `HF loss` a magas frekvenciák lekerekítését szimulálja. Nagyobb drive mellett a tape sokszor nem csak torzít, hanem tompítja is a legfelső sávot, ezért kevésbé lesz karcos vagy éles a hang.</div>
+        <div className="stat-card">A `head bump` egy alacsony frekvenciás kiemelés jelleg. Sok tape modellben a fej és a szalag kölcsönhatása ad egy enyhe low-end púpot, amit vastagabb, nagyobb testű hangként érzékelsz.</div>
+        <div className="stat-card">Ha a drive nő, akkor egyszerre nő a harmonikus tartalom, a kompressziós jelleg és a magasak lekerekítése. Ettől a hang nem csak torzabb, hanem sűrűbb, közelebbinek és “készebbnek” hat.</div>
       </div>
     </div>
   )
@@ -501,9 +840,9 @@ export function LessonDIBoxAdvancedBlock() {
       </div>
       <SpectrumPlot title="Spektrum a jelút végén" bars={samplesToSpectrumBars(output, LESSON_SAMPLE_RATE, 96, '#7cc6fe', 0.003)} mode="line" />
       <div className="stats-grid">
-        <div className="stat-card">Unbalanced kábelen a hossz és a környezeti zaj jobban leronthatja a jelet.</div>
-        <div className="stat-card">A DI box a nagy impedanciás, unbalanced hangszerjelet alakítja át balanced, alacsonyabb impedanciájú jellé.</div>
-        <div className="stat-card">Ezért hosszabb kábelutakon kevesebb zaj, brumm és veszteség jelenik meg.</div>
+        <div className="stat-card">Unbalanced kábelen a hossz és a környezeti zaj jobban leronthatja a jelet. Hallásra ez brummosabb, tompább és kevésbé fókuszált hangszerhangot eredményezhet.</div>
+        <div className="stat-card">A DI box a nagy impedanciás, unbalanced hangszerjelet alakítja át balanced, alacsonyabb impedanciájú jellé. Ettől a jel stabilabban és kiszámíthatóbban érkezik meg a felvételbe.</div>
+        <div className="stat-card">Ezért hosszabb kábelutakon kevesebb zaj, brumm és veszteség jelenik meg, vagyis tisztább és nyitottabb marad a felvett DI hang.</div>
       </div>
     </div>
   )
@@ -542,9 +881,9 @@ export function LessonDrumPhaseAdvancedBlock() {
       <WaveformPlot title="Összegzett pergőjel" points={toSignalPoints(normalize(toSignalPoints(summed)).map((point) => point.y))} />
       <SpectrumPlot title="Összegzett spektrum" bars={samplesToSpectrumBars(summed, LESSON_SAMPLE_RATE, 96, '#ff7a90', 0.003)} mode="line" />
       <div className="stats-grid">
-        <div className="stat-card">A top és bottom pergőmikrofon gyakran eltérő polaritással és eltérő késéssel érkezik.</div>
-        <div className="stat-card">Az alsó mikrofon polaritásfordítása gyakori első lépés, de a sample-alapú igazítás ettől még sokszor kell.</div>
-        <div className="stat-card">A késés változásával a spektrumban más és más kioltási fogak jelennek meg.</div>
+        <div className="stat-card">A top és bottom pergőmikrofon gyakran eltérő polaritással és eltérő késéssel érkezik. Emiatt a pergő lehet egyszerre vékonyabb és mégis túl zajos, ha rosszul adódnak össze.</div>
+        <div className="stat-card">Az alsó mikrofon polaritásfordítása gyakori első lépés, de a sample-alapú igazítás ettől még sokszor kell. Ha eltalálod, visszajön a pergő teste és az ütés eleje.</div>
+        <div className="stat-card">A késés változásával a spektrumban más és más kioltási fogak jelennek meg. Hallásra ettől ugrálhat a sodrony csörgése, a punch és a dobozhang.</div>
       </div>
     </div>
   )
@@ -616,10 +955,10 @@ export function LessonGuitarAmpAdvancedBlock() {
       </div>
       <SpectrumPlot title="Amp modell FFT spektrum" bars={samplesToSpectrumBars(output, LESSON_SAMPLE_RATE, 96, '#ff9f68', 0.004)} mode="line" />
       <div className="stats-grid">
-        <div className="stat-card">A `preamp gain` a torzítás mennyiségét növeli, főleg a közép és magas tartományban termelve új harmonikusokat.</div>
-        <div className="stat-card">A `tone` itt leegyszerűsítve azt modellezi, hogy mennyi magas tartalmat engedsz a torzító elé és után.</div>
+        <div className="stat-card">A `preamp gain` a torzítás mennyiségét növeli, főleg a közép és magas tartományban termelve új harmonikusokat. Ettől a gitár közelebb jön, agresszívebb és sűrűbb lesz.</div>
+        <div className="stat-card">A `tone` itt leegyszerűsítve azt modellezi, hogy mennyi magas tartalmat engedsz a torzító elé és után. Felfelé tekerve harapósabb, lefelé tekerve simább és sötétebb lesz a hang.</div>
         <div className="stat-card">A `resonance` itt a végfok-kabinet rendszer alsó tartománybeli visszadomborodását modellezi, ezért felfelé tekerve jobban megjön az alsó test és a palm-mute lökése.</div>
-        <div className="stat-card">A `sag` a táp összeroskadásának egyszerű intuíciója: nagy tranziensnél kicsit visszafogja a pillanatnyi drive-ot.</div>
+        <div className="stat-card">A `sag` a táp összeroskadásának egyszerű intuíciója: nagy tranziensnél kicsit visszafogja a pillanatnyi drive-ot. Ettől a pengetés eleje puhábban ül be, a játékérzet kicsit “spongyásabb” lesz.</div>
       </div>
     </div>
   )
@@ -700,8 +1039,8 @@ export function LessonOverdrivePedalAdvancedBlock() {
       </div>
       <SpectrumPlot title="Overdrive FFT spektrum" bars={samplesToSpectrumBars(output, LESSON_SAMPLE_RATE, 96, '#f7b267', 0.004)} mode="line" />
       <div className="stats-grid">
-        <div className="stat-card">Az aszimmetria közelebb visz az olyan pedálkarakterekhez, ahol a pozitív és negatív félhullám nem ugyanúgy clipelődik.</div>
-        <div className="stat-card">A clipping előtti és utáni szűrés legalább annyira meghatározza a pedál hangját, mint maga a diódás vagy csöves jellegű vágás.</div>
+        <div className="stat-card">Az aszimmetria közelebb visz az olyan pedálkarakterekhez, ahol a pozitív és negatív félhullám nem ugyanúgy clipelődik. Ettől az overdrive kevésbé steril, inkább éneklőbb és karakteresebb lesz.</div>
+        <div className="stat-card">A clipping előtti és utáni szűrés legalább annyira meghatározza a pedál hangját, mint maga a diódás vagy csöves jellegű vágás. Ez dönti el, hogy az eredmény orros-közepes, harapós vagy épp simább érzetű lesz.</div>
       </div>
     </div>
   )
@@ -746,8 +1085,8 @@ export function LessonFuzzAdvancedBlock() {
       </div>
       <SpectrumPlot title="Fuzz spektrum" bars={samplesToSpectrumBars(output, LESSON_SAMPLE_RATE, 96, '#ff7a90', 0.004)} mode="line" />
       <div className="stats-grid">
-        <div className="stat-card">A fuzz nem csak több torzítás, hanem gyakran gate-szerűbb, agresszívebb és szélsőségesebb, mint az overdrive.</div>
-        <div className="stat-card">A bias és a gate miatt a lecsengés könnyen szakadóvá, sputteres jellegűvé válhat.</div>
+        <div className="stat-card">A fuzz nem csak több torzítás, hanem gyakran gate-szerűbb, agresszívebb és szélsőségesebb, mint az overdrive. Ettől nyersebb, recsegőbb és kevésbé kontrollált érzetű lehet.</div>
+        <div className="stat-card">A bias és a gate miatt a lecsengés könnyen szakadóvá, sputteres jellegűvé válhat. Ez az a “széteső”, vintage vagy szándékosan hibás karakter, amit sok fuzznál szeretnek.</div>
       </div>
     </div>
   )
@@ -798,7 +1137,7 @@ export function LessonIRCabinetAdvancedBlock() {
         <SpectrumPlot title="IR utáni spektrum" bars={wetSpectrum} mode="line" />
       </div>
       <div className="stats-grid">
-        <div className="stat-card">Az IR lineáris lenyomat. Nem torzít új harmonikusokat, hanem meglévőket emel ki vagy vág vissza. Ezt a cabinet frekvencia-karakter görbe és a dry/wet spektrum különbsége együtt mutatja meg.</div>
+        <div className="stat-card">Az IR lineáris lenyomat. Nem torzít új harmonikusokat, hanem meglévőket emel ki vagy vág vissza. Hallásra ez inkább hangfal-, mikrofon- és térkarakterként jelenik meg, nem új torzításként.</div>
         <div className="stat-card">A bright 4x12 felső-közép fókuszt ad, a dark 1x12 visszafogja a tetejét, a roomy combo pedig enyhébb tér- és lecsengésérzetet hoz.</div>
       </div>
     </div>
@@ -868,7 +1207,7 @@ export function LessonEQAdvancedBlock() {
       <div className="stats-grid">
         <div className="stat-card">Vágás után sokszor érdemes kicsit visszaemelni a teljes szintet, mert a jel tisztább lesz, de halkabbnak is tűnhet.</div>
         <div className="stat-card">A boost és cut nem pszichoakusztikailag ugyanaz: egy keskeny vágás gyakran helyet csinál más elemeknek, míg az emelés hamar zsúfoltságot okozhat.</div>
-        <div className="stat-card">A `Q` azt szabja meg, mennyire keskenyen vagy szélesen avatkozol be. Nagy Q-val egy problémás csúcsot tudsz célzottan kezelni.</div>
+        <div className="stat-card">A `Q` azt szabja meg, mennyire keskenyen vagy szélesen avatkozol be. Nagy Q-val egy problémás csúcsot tudsz célzottan kezelni, kis Q-val pedig természetesebb, szélesebb tónusváltozást kapsz.</div>
       </div>
     </div>
   )
@@ -918,9 +1257,9 @@ export function LessonLimiterAdvancedBlock() {
       </div>
       <SpectrumPlot title="Limiter utáni spektrum" bars={samplesToSpectrumBars(output, LESSON_SAMPLE_RATE, 96, '#73f0a8', 0.003)} mode="line" />
       <div className="stats-grid">
-        <div className="stat-card">A limiter célja a csúcsok megfogása úgy, hogy a plafon fölé semmi ne menjen.</div>
-        <div className="stat-card">A sima limiter csak akkor reagál, amikor már megjött a csúcs, ezért hajlamosabb tompítani vagy torzítani a tranziens elejét.</div>
-        <div className="stat-card">A mastering limiter lookahead-del előre látja a közelgő peaket, ezért ugyanazt a plafont tisztábban tudja tartani.</div>
+        <div className="stat-card">A limiter célja a csúcsok megfogása úgy, hogy a plafon fölé semmi ne menjen. Ettől nagyobb átlagos hangosságot érhetsz el kontrolláltabb kimenettel.</div>
+        <div className="stat-card">A sima limiter csak akkor reagál, amikor már megjött a csúcs, ezért hajlamosabb tompítani vagy torzítani a tranziens elejét. Hallásra ez laposabb, kevésbé ütős attackot okozhat.</div>
+        <div className="stat-card">A mastering limiter lookahead-del előre látja a közelgő peaket, ezért ugyanazt a plafont tisztábban tudja tartani. Emiatt hangos maradhat a mix úgy, hogy kevésbé érzed összelapítottnak.</div>
       </div>
     </div>
   )
@@ -964,9 +1303,10 @@ export function LessonClipperAdvancedBlock() {
         <SpectrumPlot title="Clipper spektrum" bars={samplesToSpectrumBars(output, LESSON_SAMPLE_RATE, 96, '#ff9f68', 0.003)} mode="line" />
       </div>
       <div className="stats-grid">
-        <div className="stat-card">A sima hard clipper brutálisabb és könnyebben termel durva magas harmonikusokat.</div>
+        <div className="stat-card">A sima hard clipper brutálisabb és könnyebben termel durva magas harmonikusokat. Emiatt hangosnak és agresszívnek hat, de hamar recéssé vagy szúrósan fényessé válhat.</div>
         <div className="stat-card">A mastering clipper jellemzően már a plafon előtt elkezdi lágyabban hajlítani a csúcsot, ezért ugyanannyi peak-csökkentés mellett kevésbé recés érzetű lehet.</div>
-        <div className="stat-card">A `drive` és a `ceiling` együtt adják meg, mennyire előfeszített a vágás: ez különbözteti meg a puszta mintavágástól a tudatos loudness-eszközt.</div>
+        <div className="stat-card">A `drive` és a `ceiling` együtt adják meg, mennyire előfeszített a vágás: ez különbözteti meg a puszta mintavágástól a tudatos loudness-eszközt. Ettől dől el, hogy inkább csak csúcsot faragsz, vagy már hallható karaktert is adsz.</div>
+        <div className="stat-card">A `0.5` ceiling nem univerzális szabály. Akkor szokott felbukkanni, amikor a belső DSP skála `-1...1`, és a tervező fél headroomot akar hagyni a clipper körül, vagy oda van normalizálva a következő fokozat optimális munkapontja, ami hallásra biztonságosabb, kevésbé széteső működést adhat.</div>
       </div>
     </div>
   )
@@ -1096,7 +1436,7 @@ export function LessonEnvelopeFollowerAdvancedBlock() {
       </div>
       <WaveformPlot title="Jel és envelope" points={toSignalPoints(input)} overlay={toSignalPoints(envelope.map((v) => v * 0.95))} />
       <div className="stats-grid">
-        <div className="stat-card">Az envelope follower a jel amplitúdóburkát követi, nem a gyors rezgést magát.</div>
+        <div className="stat-card">Az envelope follower a jel amplitúdóburkát követi, nem a gyors rezgést magát. Emiatt a processzor nem a hangmagasságra, hanem a hangerőmozgásra reagál.</div>
         <div className="stat-card">Ez alap sok más effektben is: kompresszor, auto-wah, transient shaper, sidechain.</div>
       </div>
     </div>

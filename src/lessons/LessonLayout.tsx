@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { FormulaBox } from '../components/FormulaBox'
 import { RichParagraph } from '../components/RichText'
 import { TakeawayBox } from '../components/TakeawayBox'
@@ -27,6 +28,7 @@ export function LessonLayout({
   mode,
   onToggleMode,
 }: LessonLayoutProps) {
+  const [tabletSidebarCollapsed, setTabletSidebarCollapsed] = useState(false)
   const text = mode === 'beginner' ? selectedLesson.beginnerText : selectedLesson.mathText
   const sectionGroups = lessons.reduce<Array<{ section: string; lessons: LessonDefinition[] }>>((groups, lesson) => {
     const section = lesson.section ?? 'Egyéb'
@@ -40,13 +42,25 @@ export function LessonLayout({
   }, [])
 
   return (
-    <div className="app-shell">
-      <aside className="sidebar">
-        <div>
-          <p className="eyebrow">DSP Learning Lab</p>
-          <h1>Audio plugin DSP tananyag</h1>
+    <div className={tabletSidebarCollapsed ? 'app-shell is-tabletSidebarCollapsed' : 'app-shell'}>
+      <aside className={tabletSidebarCollapsed ? 'sidebar is-collapsed' : 'sidebar'}>
+        <div className="sidebar__header">
+          {!tabletSidebarCollapsed ? (
+            <div>
+              <p className="eyebrow">DSP Learning Lab</p>
+              <h1>Audio plugin DSP tananyag</h1>
+            </div>
+          ) : <div />}
+          <button
+            type="button"
+            className="sidebar__toggle"
+            onClick={() => setTabletSidebarCollapsed((value) => !value)}
+            aria-label={tabletSidebarCollapsed ? 'Oldalsó menü kinyitása' : 'Oldalsó menü összecsukása'}
+          >
+            {tabletSidebarCollapsed ? '»' : '«'}
+          </button>
         </div>
-        <nav className="lesson-nav">
+        <nav className={tabletSidebarCollapsed ? 'lesson-nav is-hidden' : 'lesson-nav'}>
           {sectionGroups.map((group) => {
             const collapsed = collapsedSections.includes(group.section)
 
